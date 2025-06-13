@@ -1,0 +1,13 @@
+[package]
+name = "bbr"
+version = "0.1.0"
+edition = "2024"
+authors = ["Azz <zk2u@pm.me>"]
+license = "Apache-2.0"
+
+[dependencies]
+
+[dev-dependencies]
+rand = "0.9.1"
+kanal = "0.1"
+core_affinity = "0.8"
