@@ -301,6 +301,10 @@ fn router_task(
 
     let now_us = |s: &Instant| s.elapsed().as_micros() as u64;
 
+    // Stats for packets-per-second reporting
+    let mut delivered_pkts: u64 = 0;
+    let mut last_report = Instant::now();
+
     loop {
         let now = now_us(&start);
 
@@ -309,6 +313,9 @@ fn router_task(
             if due <= now {
                 let _ = tx_out.send(pkt);
                 pending.pop_front();
+
+                // stats
+                delivered_pkts += 1;
             } else {
                 break;
             }
@@ -330,6 +337,17 @@ fn router_task(
                 thread::sleep(Duration::from_micros(50));
             }
             Err(_) => break,
+        }
+
+        // Periodic stats output
+        if last_report.elapsed() >= Duration::from_secs(1) {
+            println!(
+                "router: {:.2} kpps (queue={})",
+                delivered_pkts as f64 / 1000.0 / last_report.elapsed().as_secs_f64(),
+                pending.len()
+            );
+            delivered_pkts = 0;
+            last_report = Instant::now();
         }
     }
 }
