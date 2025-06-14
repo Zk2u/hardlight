@@ -5,12 +5,12 @@
  * (c) ZeroTier, Inc.
  * https://www.zerotier.com/
  */
-#[cfg(feature = "pqc_kyber")]
-mod kyber1024;
-#[cfg(feature = "pqc_kyber")]
-pub use kyber1024::*;
-#[cfg(feature = "pqc_kyber")]
-pub use pqc_kyber;
+#[cfg(feature = "ml-kem")]
+mod ml_kem_1024;
+#[cfg(feature = "ml-kem")]
+pub use ml_kem;
+#[cfg(feature = "ml-kem")]
+pub use ml_kem_1024::*;
 
 #[cfg(feature = "p384")]
 mod p384_impl;
@@ -64,7 +64,7 @@ impl<C: DefaultCrypto> crate::application::CryptoLayer for C {
     type Hmac = CrateHmacSha512;
     type PublicKey = CrateP384PublicKey;
     type KeyPair = CrateP384KeyPair;
-    type Kem = CrateKyber1024PrivateKey;
+    type Kem = CrateMlKem1024PrivateKey;
     type FingerprintData = ();
 
     type SessionData = C::SessionData;

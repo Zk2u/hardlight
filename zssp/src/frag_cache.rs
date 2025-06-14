@@ -266,7 +266,7 @@ fn test_cache() {
         type Hmac = CrateHmacSha512;
         type PublicKey = CrateP384PublicKey;
         type KeyPair = CrateP384KeyPair;
-        type Kem = CrateKyber1024PrivateKey;
+        type Kem = CrateMlKem1024PrivateKey;
 
         type SessionData = ();
         type FingerprintData = ();

@@ -145,11 +145,11 @@ pub trait CryptoLayer: Sized {
     ///
     /// FIPS compliance requires use of a FIPS certified implementation.
     type KeyPair: P384KeyPair<Self::Rng, PublicKey = Self::PublicKey>;
-    /// The implementation of Kyber1024 that ZSSP should use.
+    /// The implementation of ML-KEM 1024 that ZSSP should use.
     ///
-    /// No implementation of Kyber1024 can be FIPS certified, but this is not required
+    /// No implementation of ML-KEM 1024 can be FIPS certified, but this is not required
     /// for ZSSP to achieve FIPS compliance.
-    type Kem: Kyber1024PrivateKey<Self::Rng>;
+    type Kem: MlKem1024PrivateKey<Self::Rng>;
 
     /// Type for arbitrary opaque object for use by the application that is attached to
     /// each session.

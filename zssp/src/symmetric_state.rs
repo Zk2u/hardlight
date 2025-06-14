@@ -199,13 +199,7 @@ impl<C: CryptoLayer> SymmetricState<C> {
         hash.update(&self.h);
         hash.update(data);
         hash.update(&tag);
-        let is_auth = C::Aead::decrypt_in_place(
-            &self.k,
-            &iv,
-            &self.h,
-            data,
-            tag.as_ref().try_into().unwrap(),
-        );
+        let is_auth = C::Aead::decrypt_in_place(&self.k, &iv, &self.h, data, &tag);
         hash.finish_and_reset(&mut self.h);
         is_auth
     }

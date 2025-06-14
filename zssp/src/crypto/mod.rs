@@ -14,11 +14,11 @@ pub use self::p384::*;
 mod sha512;
 pub use sha512::*;
 
-mod kyber1024;
+mod ml_kem_1024;
 // We re-export our dependencies so it is less of a headache for the implementor to use the
 // same exact version of them.
 pub use arrayvec;
-pub use kyber1024::*;
+pub use ml_kem_1024::*;
 pub use rand_core;
 pub use zeroize;
 

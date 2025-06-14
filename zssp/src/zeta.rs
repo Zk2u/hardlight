@@ -494,7 +494,7 @@ pub(crate) fn received_x1_trans<C: CryptoLayer, App: ApplicationLayer<C>>(
     // Process message pattern 1 es token.
     noise.mix_dh(hmac, &ctx.s_secret, &e_remote);
     // Process message pattern 1 e1 token.
-    let j = i + KYBER_PUBLIC_KEY_SIZE;
+    let j = i + ML_KEM_PUBLIC_KEY_SIZE;
     let k = j + AES_GCM_TAG_SIZE;
     let tag = x1[j..k].try_into().unwrap();
     if !noise.decrypt_and_hash_in_place(
@@ -568,7 +568,7 @@ pub(crate) fn received_x1_trans<C: CryptoLayer, App: ApplicationLayer<C>>(
     // Process message pattern 2 ekem1 token.
     {
         let i = x2.len();
-        let mut ekem1_secret = Zeroizing::new([0u8; KYBER_PLAINTEXT_SIZE]);
+        let mut ekem1_secret = Zeroizing::new([0u8; ML_KEM_PLAINTEXT_SIZE]);
         let ekem1 = C::Kem::encapsulate(
             ctx.rng.lock().deref_mut(),
             (&x1[e1_start..e1_end]).try_into().unwrap(),
@@ -690,7 +690,7 @@ pub(crate) fn received_x2_trans<C: CryptoLayer, App: ApplicationLayer<C>>(
         // Process message pattern 2 ee token.
         noise.mix_dh(hmac, &a1.e_secret, &e_remote);
         // Process message pattern 2 ekem1 token.
-        let j = i + KYBER_CIPHERTEXT_SIZE;
+        let j = i + ML_KEM_CIPHERTEXT_SIZE;
         let k = j + AES_GCM_TAG_SIZE;
         let tag = x2[j..k].try_into().unwrap();
         if !noise.decrypt_and_hash_in_place(
@@ -701,7 +701,7 @@ pub(crate) fn received_x2_trans<C: CryptoLayer, App: ApplicationLayer<C>>(
         ) {
             return Err(fault!(FailedAuth, true, session));
         }
-        let mut ekem1_secret = Zeroizing::new([0u8; KYBER_PLAINTEXT_SIZE]);
+        let mut ekem1_secret = Zeroizing::new([0u8; ML_KEM_PLAINTEXT_SIZE]);
         if !a1
             .e1_secret
             .decapsulate((&x2[i..j]).try_into().unwrap(), &mut ekem1_secret)

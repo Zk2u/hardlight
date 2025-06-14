@@ -82,8 +82,10 @@ pub(crate) const HASHLEN: usize = SHA512_HASH_SIZE;
 pub const RATCHET_SIZE: usize = 32;
 
 /// Initial value of 'h'.
+// 47 printable characters  + 17 NULs  = 64 bytes
 pub(crate) const PROTOCOL_NAME_NOISE_XK: &[u8; HASHLEN] =
-    b"Noise_XKhfs+psk2_P384+Kyber1024_AESGCM_SHA512\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    b"Noise_XKhfs+psk2_P384+ML-KEM-1024_AESGCM_SHA512\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+
 /// Initial value of 'ck' for rekeying.
 pub(crate) const PROTOCOL_NAME_NOISE_KK: &[u8; HASHLEN] =
     b"Noise_KKpsk0_P384_AESGCM_SHA512\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
@@ -126,7 +128,7 @@ pub(crate) const PACKET_TYPE_USES_COUNTER_RANGE: std::ops::Range<u8> = 3..9;
 
 pub(crate) const HANDSHAKE_HELLO_SIZE: usize = KID_SIZE
     + P384_PUBLIC_KEY_SIZE
-    + KYBER_PUBLIC_KEY_SIZE
+    + ML_KEM_PUBLIC_KEY_SIZE
     + AES_GCM_TAG_SIZE
     + 2 * RATCHET_SIZE
     + AES_GCM_TAG_SIZE;
@@ -137,7 +139,7 @@ pub(crate) const HEADERED_HANDSHAKE_HELLO_CHALLENGE_SIZE: usize =
     HANDSHAKE_HELLO_CHALLENGE_SIZE + HEADER_SIZE;
 
 pub(crate) const HANDSHAKE_RESPONSE_SIZE: usize =
-    P384_PUBLIC_KEY_SIZE + KYBER_CIPHERTEXT_SIZE + AES_GCM_TAG_SIZE + KID_SIZE + AES_GCM_TAG_SIZE;
+    P384_PUBLIC_KEY_SIZE + ML_KEM_CIPHERTEXT_SIZE + AES_GCM_TAG_SIZE + KID_SIZE + AES_GCM_TAG_SIZE;
 pub(crate) const HEADERED_HANDSHAKE_RESPONSE_SIZE: usize = HANDSHAKE_RESPONSE_SIZE + HEADER_SIZE;
 
 pub(crate) const HANDSHAKE_COMPLETION_MIN_SIZE: usize =
