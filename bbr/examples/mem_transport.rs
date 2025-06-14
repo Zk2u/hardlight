@@ -287,26 +287,26 @@ fn router_task(
         }
     }
     let start = Instant::now();
-    let mut pending: VecDeque<(Packet, u64)> = VecDeque::new();
+    let mut pending: VecDeque<(Packet, u64)> = VecDeque::new(); // (packet, due_time_ns)
 
-    // time between packets to enforce bandwidth: interval_us = bytes*8 / (rate_bps) *1e6
-    let pkt_bytes: f64 = 1200.0;
-    let interval_us: u64 = if rate_mbps <= 0.0 {
+    // interval_ns = (pkt_bits / rate_bps) * 1e9
+    let pkt_bits: f64 = 1200.0 * 8.0;
+    let interval_ns: u64 = if rate_mbps <= 0.0 {
         0
     } else {
-        ((pkt_bytes * 8.0) / (rate_mbps * 1_000_000.0) * 1_000_000.0) as u64
+        ((pkt_bits * 1000.0) / rate_mbps) as u64 // bits*1e9 / (rate*1e6) == bits*1000 / rate
     };
 
-    let mut next_send_time: u64 = 0;
+    let mut next_send_time: u64 = 0; // in nanoseconds since start
 
-    let now_us = |s: &Instant| s.elapsed().as_micros() as u64;
+    let now_ns = |s: &Instant| s.elapsed().as_nanos() as u64;
 
     // Stats for packets-per-second reporting
     let mut delivered_pkts: u64 = 0;
     let mut last_report = Instant::now();
 
     loop {
-        let now = now_us(&start);
+        let now = now_ns(&start);
 
         // deliver packets whose delivery time has arrived
         while let Some((pkt, due)) = pending.front().cloned() {
@@ -323,14 +323,13 @@ fn router_task(
 
         match rx_in.try_recv() {
             Ok(Some(pkt)) => {
-                // schedule send respecting bandwidth limiter
-                let send_time = if next_send_time < now {
-                    now
-                } else {
-                    next_send_time
-                };
-                next_send_time = send_time.saturating_add(interval_us.max(1));
-                let deliver_time = send_time + latency_us;
+                // schedule send respecting bandwidth limiter (nanosecond precision)
+                let send_time = if next_send_time < now { now } else { next_send_time };
+                next_send_time = send_time.saturating_add(interval_ns.max(1));
+
+                // Convert latency (provided in microseconds) to nanoseconds when
+                // computing the delivery time.
+                let deliver_time = send_time + latency_us * 1000;
                 pending.push_back((pkt, deliver_time));
             }
             Ok(None) => {
