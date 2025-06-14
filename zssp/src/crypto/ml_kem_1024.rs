@@ -9,8 +9,8 @@ pub const ML_KEM_PLAINTEXT_SIZE: usize = 32;
 
 /// Instances must securely delete the private key when dropped.
 pub trait MlKem1024PrivateKey<Rng: RngCore + CryptoRng>: Sized + Send + Sync {
-    /// Generate a ML-KEM 1024 private key and public key pair, and return the raw bytes of the public
-    /// key.
+    /// Generate a ML-KEM 1024 private key and public key pair, and return the raw bytes of the
+    /// public key.
     /// The private key will be temporarily held in memory but the public key will be immediately
     /// sent to the remote peer.
     ///

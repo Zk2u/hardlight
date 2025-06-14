@@ -290,7 +290,7 @@ fn router_task(
     let mut pending: VecDeque<(Packet, u64)> = VecDeque::new(); // (packet, due_time_ns)
 
     // interval_ns = (pkt_bits / rate_bps) * 1e9
-    let pkt_bits: f64 = 1200.0 * 8.0;
+    let pkt_bits: f64 = 1500.0 * 8.0;
     let interval_ns: u64 = if rate_mbps <= 0.0 {
         0
     } else {
@@ -324,7 +324,11 @@ fn router_task(
         match rx_in.try_recv() {
             Ok(Some(pkt)) => {
                 // schedule send respecting bandwidth limiter (nanosecond precision)
-                let send_time = if next_send_time < now { now } else { next_send_time };
+                let send_time = if next_send_time < now {
+                    now
+                } else {
+                    next_send_time
+                };
                 next_send_time = send_time.saturating_add(interval_ns.max(1));
 
                 // Convert latency (provided in microseconds) to nanoseconds when
@@ -397,7 +401,7 @@ fn main() {
 
     let mut last_report = Instant::now();
     let mut last_delivered = 0u64;
-    const BYTES_PER_PACKET: u64 = 1200;
+    const BYTES_PER_PACKET: u64 = 1500;
 
     loop {
         // Drive ACK processing

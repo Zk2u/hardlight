@@ -41,7 +41,8 @@
 //!
 //!  - **NIST P-384 ECDH**: Elliptic curve used in initial Noise XK and subsequent Noise KK key
 //!    exchanges
-//!  - **ML-KEM 1024**: Quantum attack resistant lattice-based key exchange during initial handshake (prev. known as kyber1024)
+//!  - **ML-KEM 1024**: Quantum attack resistant lattice-based key exchange during initial handshake
+//!    (prev. known as kyber1024)
 //!  - **SHA-512**: Used to construct KBKDF, also used in a proof of work and IP ownership DOS
 //!    mitigation scheme
 //!  - **KBKDF**: Key mixing, sub-key derivation

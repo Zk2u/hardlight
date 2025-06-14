@@ -1,6 +1,5 @@
-use ml_kem::kem::Decapsulate;
 use ml_kem::{
-    kem::{DecapsulationKey, Encapsulate, EncapsulationKey},
+    kem::{Decapsulate, DecapsulationKey, Encapsulate, EncapsulationKey},
     EncodedSizeUser, KemCore, MlKem1024, MlKem1024Params,
 };
 use rand_core::{CryptoRng, RngCore};
