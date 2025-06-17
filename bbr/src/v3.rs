@@ -985,16 +985,15 @@ impl Bbr {
             return;
         }
 
-        let sample_bw;
         let _round_delivered = self.update_round_start(transport, rs);
 
         if self.round_start {
-            self.rounds_since_probe = self.rounds_since_probe.saturating_add(1).min(0xFF);
+            self.rounds_since_probe = self.rounds_since_probe.saturating_add(1);
             self.update_ecn_alpha(transport);
         }
 
         self.ecn_in_round |= self.ecn_eligible && rs.delivered_ce > 0;
-        sample_bw = self.calculate_bw_sample(rs);
+        let sample_bw = self.calculate_bw_sample(rs);
         self.update_latest_delivery_signals(transport, rs, sample_bw);
 
         let mut update_model = true;
@@ -1338,7 +1337,7 @@ impl Bbr {
         }
 
         let w = (bw as u64) * (self.min_rtt_us as u64);
-        let bdp = (((w * gain as u64) >> BBR_SCALE) + BW_UNIT - 1) / BW_UNIT;
+        let bdp = ((w * gain as u64) >> BBR_SCALE).div_ceil(BW_UNIT);
         bdp as u32
     }
 
@@ -1445,16 +1444,16 @@ impl Bbr {
     }
 
     fn calculate_bw_sample(&self, rs: &RateSample) -> u32 {
-        if rs.interval_us <= 0 {
+        if rs.interval_us == 0 {
             return 0;
         }
 
-        let bw = ((rs.delivered as u64 * BW_UNIT) + rs.interval_us - 1) / rs.interval_us;
+        let bw = (rs.delivered * BW_UNIT).div_ceil(rs.interval_us);
         bw as u32
     }
 
     fn update_ack_aggregation<T: Transport>(&mut self, transport: &T, rs: &RateSample) {
-        if self.config.extra_acked_gain == 0 || rs.acked_sacked == 0 || rs.interval_us <= 0 {
+        if self.config.extra_acked_gain == 0 || rs.acked_sacked == 0 || rs.interval_us == 0 {
             return;
         }
 
@@ -1664,7 +1663,7 @@ impl Bbr {
             return -1;
         }
 
-        let ce_ratio = ((delivered_ce as u64) << BBR_SCALE) / delivered;
+        let ce_ratio = (delivered_ce << BBR_SCALE) / delivered;
         let gain = self.config.ecn_alpha_gain;
         let alpha = ((BBR_UNIT - gain) as u64 * self.ecn_alpha as u64) >> BBR_SCALE;
         let alpha = alpha + ((gain as u64 * ce_ratio) >> BBR_SCALE);
@@ -1716,7 +1715,7 @@ impl Bbr {
             && self.ecn_eligible
             && self.config.ecn_thresh > 0
         {
-            let ecn_thresh = ((rs.delivered as u64) * (self.config.ecn_thresh as u64)) >> BBR_SCALE;
+            let ecn_thresh = (rs.delivered * (self.config.ecn_thresh as u64)) >> BBR_SCALE;
             if rs.delivered_ce as u64 > ecn_thresh {
                 return true;
             }
@@ -1870,7 +1869,7 @@ impl Bbr {
         sample_bw: u32,
     ) {
         self.loss_round_start = false;
-        if rs.interval_us <= 0 || rs.acked_sacked == 0 {
+        if rs.interval_us == 0 || rs.acked_sacked == 0 {
             return;
         }
 
@@ -1901,7 +1900,7 @@ impl Bbr {
         rs: &RateSample,
         sample_bw: u32,
     ) {
-        if rs.interval_us <= 0 || rs.acked_sacked == 0 {
+        if rs.interval_us == 0 || rs.acked_sacked == 0 {
             return;
         }
 
@@ -1923,7 +1922,7 @@ impl Bbr {
     fn is_reno_coexistence_probe_time<T: Transport>(&self, transport: &T) -> bool {
         let rounds = min(
             self.config.bw_probe_max_rounds,
-            self.target_inflight(transport) as u32,
+            self.target_inflight(transport),
         );
         self.rounds_since_probe >= rounds as u8
     }
@@ -2089,11 +2088,7 @@ impl Bbr {
         let bw = self.max_bw();
 
         match self.cycle_idx {
-            BbrPacingGainPhase::Cruise => {
-                if self.check_time_to_probe_bw(transport, rs) {
-                    return;
-                }
-            }
+            BbrPacingGainPhase::Cruise => {}
             BbrPacingGainPhase::Refill => {
                 if self.round_start {
                     self.bw_probe_samples = true;
@@ -2106,13 +2101,11 @@ impl Bbr {
                 if self.prev_probe_too_high && inflight >= self.inflight_hi {
                     self.stopped_risky_probe = true;
                     is_bw_probe_done = true;
-                } else {
-                    if transport.is_cwnd_limited() && transport.cwnd() >= self.inflight_hi {
-                        self.reset_full_bw();
-                        self.full_bw = sample_bw;
-                    } else if self.full_bw_now {
-                        is_bw_probe_done = true;
-                    }
+                } else if transport.is_cwnd_limited() && transport.cwnd() >= self.inflight_hi {
+                    self.reset_full_bw();
+                    self.full_bw = sample_bw;
+                } else if self.full_bw_now {
+                    is_bw_probe_done = true;
                 }
 
                 if is_bw_probe_done {

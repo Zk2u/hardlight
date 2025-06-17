@@ -1416,7 +1416,7 @@ fn timeout_trans<C: CryptoLayer, App: ApplicationLayer<C>>(
                 _ => Ok(resend_timer),
             }
         }
-        ZetaAutomata::S1 { .. } => {
+        ZetaAutomata::S1 => {
             log!(app, TimeoutKeyConfirm(session));
             Err(())
         }
@@ -1518,7 +1518,7 @@ pub(crate) fn received_k1_trans<C: CryptoLayer, App: ApplicationLayer<C>>(
         return Err(fault!(UnknownLocalKeyId, false, session));
     }
     let should_rekey_as_bob = match &state.beta {
-        ZetaAutomata::S2 { .. } => true,
+        ZetaAutomata::S2 => true,
         ZetaAutomata::R1 { .. } => session.was_bob,
         _ => false,
     };
@@ -1956,8 +1956,8 @@ pub(crate) fn receive_payload_in_place<C: CryptoLayer>(
         return Err(fault!(ExpiredCounter, true, session));
     }
 
-    for i in 0..fragments.len() - 1 {
-        let result = output_buffer.write(&fragments[i].as_ref()[HEADER_SIZE..]);
+    for frag in fragments.iter().take(fragments.len() - 1) {
+        let result = output_buffer.write(&frag.as_ref()[HEADER_SIZE..]);
         if let Err(e) = result {
             return Err(ReceiveError::WriteError(e, session.clone()));
         }

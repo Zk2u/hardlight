@@ -56,7 +56,7 @@ pub(crate) const FRAGMENT_COUNT_IDX: usize = 5;
 
 /// Maximum number of fragments a single packet may be split into. If a packet cannot fit
 /// into this number of fragments it will be dropped.
-pub(crate) const MAX_FRAGMENTS: usize = 48;
+pub(crate) const MAX_FRAGMENTS: usize = 256;
 
 pub(crate) const NONCE_SIZE_DIFF: usize = AES_GCM_NONCE_SIZE - PACKET_NONCE_SIZE;
 

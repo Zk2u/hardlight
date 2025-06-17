@@ -33,6 +33,7 @@ impl<C: CryptoLayer> SymmetricState<C> {
     /// * Label = `label`
     /// * Context = `self.chaining_key`
     /// * L = `num_outputs*512u16`
+    ///
     /// We have intentionally made every input small and fixed size to avoid unnecessary complexity
     /// and data representation ambiguity.
     /// Corresponds to Noise `HKDF`.
