@@ -5,6 +5,7 @@ edition = "2024"
 authors = ["Azz <zk2u@pm.me>"]
 license = "Apache-2.0"
 description = "Zero dependency implementation of the BBR congestion control algorithm"
+repository = "https://github.com/zk2u/hardlight"
 
 [dependencies]
 
