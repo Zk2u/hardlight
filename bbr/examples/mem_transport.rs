@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     thread,
     time::{Duration, Instant},
 };
@@ -40,16 +40,28 @@ struct MemTransport {
     in_flight: u32,
     cwnd: u32,
     mss: u32,
+    pacing_rate: u64,
 
-    sent: HashMap<
+    sent: BTreeMap<
         u64,
         (
             u64, /* send_time */
             u64, /* delivered_at_send */
-            u32, /* in_flight */
+            u32, /* in_flight_at_send */
+            u32, /* lost_at_send */
         ),
     >,
     srtt_us: Option<u32>,
+
+    // Pacing state (token bucket)
+    last_token_update_us: u64,
+    tokens_available: f64, // in bytes
+
+    // Loss recovery state
+    in_recovery_state: bool,
+    lost_packets: u32,
+    cumulative_lost: u32, // Total packets lost since connection start
+    recovery_start_seq: u64,
 }
 
 impl MemTransport {
@@ -62,27 +74,64 @@ impl MemTransport {
             delivered: 0,
             in_flight: 0,
             cwnd: 10,
-            mss: 1, // one packet == one MSS for the model
-            sent: HashMap::new(),
+            mss: 1500, // MSS should match BYTES_PER_PACKET for correct rate calculation
+            pacing_rate: 0,
+            sent: BTreeMap::new(),
             srtt_us: None,
+            last_token_update_us: 0,
+            tokens_available: 0.0,
+            in_recovery_state: false,
+            lost_packets: 0,
+            cumulative_lost: 0,
+            recovery_start_seq: 0,
         }
     }
 
-    /// Try to transmit a packet according to cwnd
+    /// Try to transmit a packet according to cwnd and pacing
     fn maybe_send(&mut self) -> bool {
         if self.in_flight >= self.cwnd {
             return false;
         }
+
         let now = self.now_us();
+
+        // Update token bucket
+        if self.pacing_rate > 0 {
+            let elapsed_us = now.saturating_sub(self.last_token_update_us) as f64;
+            // Add tokens based on time elapsed and pacing rate
+            // tokens = (pacing_rate bytes/sec) * (elapsed_us / 1,000,000)
+            let new_tokens = (self.pacing_rate as f64 * elapsed_us) / 1_000_000.0;
+            self.tokens_available += new_tokens;
+            // Cap at 10 packets worth of tokens to allow some bursting
+            let max_tokens = (self.mss * 10) as f64;
+            if self.tokens_available > max_tokens {
+                self.tokens_available = max_tokens;
+            }
+            self.last_token_update_us = now;
+
+            // Check if we have enough tokens to send a packet
+            if self.tokens_available < self.mss as f64 {
+                return false; // Not enough tokens yet
+            }
+        }
+
         let pkt = Packet {
             seq: self.seq,
             send_time: now,
         };
         self.seq += 1;
         let _ = self.tx_data.send(pkt);
-        self.sent
-            .insert(self.seq - 1, (now, self.delivered, self.in_flight));
+        self.sent.insert(
+            self.seq - 1,
+            (now, self.delivered, self.in_flight, self.cumulative_lost),
+        );
         self.in_flight += 1;
+
+        // Consume tokens for this packet
+        if self.pacing_rate > 0 {
+            self.tokens_available -= self.mss as f64;
+        }
+
         true
     }
 
@@ -107,16 +156,58 @@ impl MemTransport {
         // Newly ACKed list
         let mut newly_acked = Vec::new();
         let mut to_remove = Vec::new();
-        for (&seq, &(send_time, deliv_at_send, inflight_at_send)) in &self.sent {
+        let mut newly_lost = Vec::new();
+
+        // Check for newly ACKed packets
+        for (&seq, &(send_time, deliv_at_send, inflight_at_send, lost_at_send)) in &self.sent {
             if seq <= ack.ack_seq && !ack.missing.contains(&seq) {
-                newly_acked.push((seq, send_time, deliv_at_send, inflight_at_send));
+                newly_acked.push((
+                    seq,
+                    send_time,
+                    deliv_at_send,
+                    inflight_at_send,
+                    lost_at_send,
+                ));
                 to_remove.push(seq);
             }
         }
-        for s in to_remove {
-            self.sent.remove(&s);
-            self.in_flight = self.in_flight.saturating_sub(1);
+
+        // Check for losses: packets in missing list that we sent
+        // NOTE: This simple transport does NOT retransmit lost packets!
+        // Lost packets are just removed from tracking. A real TCP implementation
+        // would need to retransmit these packets with the same sequence number.
+        for &missing_seq in &ack.missing {
+            if self.sent.contains_key(&missing_seq) {
+                newly_lost.push(missing_seq);
+                to_remove.push(missing_seq);
+            }
         }
+
+        // Remove ACKed and lost packets from sent list
+        for s in to_remove {
+            if let Some(_) = self.sent.remove(&s) {
+                self.in_flight = self.in_flight.saturating_sub(1);
+            }
+        }
+
+        // Update lost packet counter
+        let losses = newly_lost.len() as u32;
+        if losses > 0 {
+            self.lost_packets = self.lost_packets.saturating_add(losses);
+            self.cumulative_lost = self.cumulative_lost.saturating_add(losses);
+            // Enter recovery if not already in it
+            if !self.in_recovery_state {
+                self.in_recovery_state = true;
+                self.recovery_start_seq = self.seq;
+            }
+        }
+
+        // Exit recovery once we've ACKed past the recovery point
+        if self.in_recovery_state && ack.ack_seq >= self.recovery_start_seq {
+            self.in_recovery_state = false;
+            self.lost_packets = 0;
+        }
+
         if newly_acked.is_empty() {
             return;
         }
@@ -139,17 +230,20 @@ impl MemTransport {
         let delivered_pkts = self.delivered.saturating_sub(first_sent.2); // total delivered since that send
         let interval_us = (now - first_sent.1).max(1); // elapsed time since that packet was sent
 
+        // tx_in_flight should be current inflight plus the packets we just ACKed/lost
+        let tx_in_flight = self.in_flight + newly_acked.len() as u32 + losses;
+
         let rs = RateSample {
             delivered: delivered_pkts,
             interval_us,
             rtt_us,
-            losses: 0,
+            losses,
             acked_sacked: newly_acked.len() as u32,
             prior_in_flight: first_sent.3,
             is_ack_delayed: false,
             is_app_limited: false,
-            tx_in_flight: first_sent.3,
-            lost: 0,
+            tx_in_flight,
+            lost: first_sent.4 as i32, // lost count when first packet was sent
             delivered_ce: 0,
             prior_delivered: first_sent.2,
             is_acking_tlp_retrans_seq: false,
@@ -175,15 +269,22 @@ impl Transport for MemTransport {
         self.cwnd
     }
     fn set_cwnd(&mut self, cwnd: u32) {
-        self.cwnd = cwnd.max(self.in_flight + 2).max(4);
+        self.cwnd = cwnd;
     }
     fn mss(&self) -> u32 {
         self.mss
     }
     fn pacing_rate(&self) -> u64 {
-        0
+        self.pacing_rate
     }
-    fn set_pacing_rate(&mut self, _rate: u64) {}
+    fn set_pacing_rate(&mut self, pacing_rate: u64) {
+        self.pacing_rate = pacing_rate;
+        // When pacing rate changes, reset token bucket with some initial tokens
+        if pacing_rate > 0 {
+            self.tokens_available = self.mss as f64; // Start with one packet worth
+            self.last_token_update_us = self.now_us();
+        }
+    }
     fn max_pacing_rate(&self) -> u64 {
         u64::MAX
     }
@@ -207,10 +308,10 @@ impl Transport for MemTransport {
         self.delivered as u32
     }
     fn in_recovery(&self) -> bool {
-        false
+        self.in_recovery_state
     }
     fn lost_out(&self) -> u32 {
-        0
+        self.lost_packets
     }
     fn set_fast_ack_mode(&mut self, _enabled: bool) {}
 }
@@ -313,40 +414,33 @@ fn router_task(
             if due <= now {
                 let _ = tx_out.send(pkt);
                 pending.pop_front();
-
-                // stats
                 delivered_pkts += 1;
             } else {
                 break;
             }
         }
 
-        match rx_in.try_recv() {
-            Ok(Some(pkt)) => {
-                // schedule send respecting bandwidth limiter (nanosecond precision)
-                let send_time = if next_send_time < now {
-                    now
-                } else {
-                    next_send_time
-                };
-                next_send_time = send_time.saturating_add(interval_ns.max(1));
-
-                // Convert latency (provided in microseconds) to nanoseconds when
-                // computing the delivery time.
-                let deliver_time = send_time + latency_us * 1000;
-                pending.push_back((pkt, deliver_time));
+        // Try to receive a new packet.
+        // If queue is full, drop the new packet (drop-tail).
+        const QUEUE_LIMIT: usize = 5000;
+        if let Ok(Some(pkt)) = rx_in.try_recv() {
+            if pending.len() >= QUEUE_LIMIT {
+                // Drop the packet
+            } else {
+                // Schedule this packet to be sent after latency + rate limit
+                let rate_time = next_send_time.max(now);
+                let due_time = rate_time + latency_us * 1000;
+                pending.push_back((pkt, due_time));
+                next_send_time = rate_time + interval_ns;
             }
-            Ok(None) => {
-                thread::sleep(Duration::from_micros(50));
-            }
-            Err(_) => break,
         }
 
-        // Periodic stats output
+        // Report stats periodically
         if last_report.elapsed() >= Duration::from_secs(1) {
+            let rate_pps = delivered_pkts as f64 / last_report.elapsed().as_secs_f64();
             println!(
                 "router: {:.2} kpps (queue={})",
-                delivered_pkts as f64 / 1000.0 / last_report.elapsed().as_secs_f64(),
+                rate_pps / 1000.0,
                 pending.len()
             );
             delivered_pkts = 0;
@@ -356,7 +450,7 @@ fn router_task(
 }
 
 /////////////////////////////////////////////////////////////////////////////////
-/// Main – spawns sender & receiver and prints stats
+/// Main
 /////////////////////////////////////////////////////////////////////////////////
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -406,7 +500,7 @@ fn main() {
     loop {
         // Drive ACK processing
         let _ = transport.process_acks(&mut bbr);
-        // try to send as much as cwnd allows
+        // try to send as much as cwnd and pacing allow
         while transport.maybe_send() {}
 
         if last_report.elapsed() >= Duration::from_secs(1) {
@@ -415,16 +509,17 @@ fn main() {
             let throughput_mbps = (delivered_pkts * BYTES_PER_PACKET * 8) as f64
                 / 1_000_000.0
                 / last_report.elapsed().as_secs_f64();
+            let pacing_mbps = (transport.pacing_rate as f64 * 8.0) / 1_000_000.0;
             println!(
-                "stats: cwnd={} inflight={} delivered={} rtt={:?} throughput={:.2} Mbps",
+                "stats: cwnd={} inflight={} delivered={} rate={:.2} Mbps rtt={:?} throughput={:.2} Mbps",
                 transport.cwnd,
                 transport.in_flight,
                 transport.delivered,
+                pacing_mbps,
                 std::time::Duration::from_micros(transport.srtt_us.unwrap_or(0) as u64),
                 throughput_mbps
             );
             last_report = Instant::now();
         }
-        std::hint::spin_loop();
     }
 }

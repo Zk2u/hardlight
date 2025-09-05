@@ -47,76 +47,12 @@
 
 use smallvec::SmallVec;
 
-use crate::ack_tracker::AckTracker;
-pub use crate::ack_tracker::Range; // re-export for convenience
-
-/* ───────────────────────── Varint codec ───────────────────────── */
-
-/// Encodes a QUIC variable-length integer into `out`.
-#[inline]
-pub fn encode_varint(v: u64, out: &mut Vec<u8>) {
-    match v {
-        0..=0x3f => out.push(v as u8), // 00xxxxxx
-        0x40..=0x3fff => {
-            out.extend_from_slice(&[
-                0x40 | ((v >> 8) as u8), // 01xxxxxx
-                (v & 0xff) as u8,
-            ]);
-        }
-        0x4000..=0x3fff_ffff => {
-            out.extend_from_slice(&[
-                0x80 | ((v >> 24) as u8), // 10xxxxxx
-                ((v >> 16) as u8),
-                ((v >> 8) as u8),
-                (v & 0xff) as u8,
-            ]);
-        }
-        _ => {
-            out.extend_from_slice(&[
-                0xc0 | ((v >> 56) as u8), // 11xxxxxx
-                ((v >> 48) as u8),
-                ((v >> 40) as u8),
-                ((v >> 32) as u8),
-                ((v >> 24) as u8),
-                ((v >> 16) as u8),
-                ((v >> 8) as u8),
-                (v & 0xff) as u8,
-            ]);
-        }
-    }
-}
-
-/// Decodes a varint and returns `(value, bytes_consumed)`.
-#[inline]
-pub fn decode_varint(buf: &[u8]) -> Option<(u64, usize)> {
-    let first = *buf.first()?;
-    match first >> 6 {
-        0b00 => Some((first as u64, 1)),
-        0b01 => {
-            let v = ((first as u64 & 0x3f) << 8) | *buf.get(1)? as u64;
-            Some((v, 2))
-        }
-        0b10 => {
-            let v = ((first as u64 & 0x3f) << 24)
-                | (*buf.get(1)? as u64) << 16
-                | (*buf.get(2)? as u64) << 8
-                | *buf.get(3)? as u64;
-            Some((v, 4))
-        }
-        0b11 => {
-            let v = ((first as u64 & 0x3f) << 56)
-                | (*buf.get(1)? as u64) << 48
-                | (*buf.get(2)? as u64) << 40
-                | (*buf.get(3)? as u64) << 32
-                | (*buf.get(4)? as u64) << 24
-                | (*buf.get(5)? as u64) << 16
-                | (*buf.get(6)? as u64) << 8
-                | *buf.get(7)? as u64;
-            Some((v, 8))
-        }
-        _ => unreachable!(),
-    }
-}
+use crate::ack_tracker::Range;
+use crate::varint::VarintEncodingError;
+use crate::{
+    ack_tracker::AckTracker,
+    varint::{decode_varint, encode_varint},
+};
 
 /* ─────────────────────── ACK frame object ─────────────────────── */
 
@@ -147,24 +83,37 @@ impl AckFrame {
 
     /* ─────────────── serialisation ─────────────── */
 
-    /// Append the wire representation to `out`.
-    pub fn encode(&self, out: &mut Vec<u8>) {
-        encode_varint(self.largest_acked, out);
-        encode_varint(self.ack_delay, out);
-        encode_varint((self.ranges.len() - 1) as u64, out);
+    /// Encode directly into a byte slice.
+    ///
+    /// Returns the number of bytes written, or an error if values are too large
+    /// or the buffer has insufficient space.
+    pub fn encode(&self, buf: &mut [u8]) -> Result<usize, VarintEncodingError> {
+        let mut offset = 0;
 
-        // first range finishes at largest_acked
+        // Encode largest_acked
+        offset += encode_varint(self.largest_acked, &mut buf[offset..])?;
+
+        // Encode ack_delay
+        offset += encode_varint(self.ack_delay, &mut buf[offset..])?;
+
+        // Encode range count (number of ranges - 1)
+        offset += encode_varint((self.ranges.len() - 1) as u64, &mut buf[offset..])?;
+
+        // Encode first range length
         let first_len = self.largest_acked - self.ranges[0].start;
-        encode_varint(first_len, out);
+        offset += encode_varint(first_len, &mut buf[offset..])?;
 
+        // Encode remaining ranges
         for win in self.ranges.windows(2) {
             let prev = &win[0]; // higher packet numbers
             let curr = &win[1];
             let gap = prev.start - curr.end - 1;
             let len = curr.end - curr.start;
-            encode_varint(gap, out);
-            encode_varint(len, out);
+            offset += encode_varint(gap, &mut buf[offset..])?;
+            offset += encode_varint(len, &mut buf[offset..])?;
         }
+
+        Ok(offset)
     }
 
     /* ─────────────── de-serialisation ─────────────── */
@@ -172,17 +121,17 @@ impl AckFrame {
     /// Parse an ACK frame. Returns `None` on malformed input.
     pub fn decode(mut buf: &[u8]) -> Option<Self> {
         let (largest_acked, n) = decode_varint(buf)?;
-        buf = &buf[n..];
+        buf = &buf[n.as_usize()..];
 
         let (ack_delay, n) = decode_varint(buf)?;
-        buf = &buf[n..];
+        buf = &buf[n.as_usize()..];
 
         let (range_cnt, n) = decode_varint(buf)?;
         let ranges_total = range_cnt as usize + 1;
-        buf = &buf[n..];
+        buf = &buf[n.as_usize()..];
 
         let (first_len, n) = decode_varint(buf)?;
-        buf = &buf[n..];
+        buf = &buf[n.as_usize()..];
 
         let mut ranges = SmallVec::<[Range; 8]>::with_capacity(ranges_total);
         let mut end = largest_acked;
@@ -191,9 +140,9 @@ impl AckFrame {
 
         for _ in 1..ranges_total {
             let (gap, n) = decode_varint(buf)?;
-            buf = &buf[n..];
+            buf = &buf[n.as_usize()..];
             let (len, n) = decode_varint(buf)?;
-            buf = &buf[n..];
+            buf = &buf[n.as_usize()..];
 
             end = start - gap - 1;
             start = end - len;
@@ -225,19 +174,8 @@ mod tests {
         let frame = AckFrame::from_tracker(&mut tr, 77);
 
         let mut buf = Vec::new();
-        frame.encode(&mut buf);
+        frame.encode(&mut buf).unwrap();
         let parsed = AckFrame::decode(&buf).unwrap();
         assert_eq!(frame, parsed);
-    }
-
-    #[test]
-    fn varint_codec() {
-        for &v in &[0, 63, 64, 1234, 0x3fff, 0x4000, 1 << 32, (1 << 62) - 1] {
-            let mut buf = Vec::new();
-            encode_varint(v, &mut buf);
-            let (got, n) = decode_varint(&buf).unwrap();
-            assert_eq!(got, v);
-            assert_eq!(n, buf.len());
-        }
     }
 }

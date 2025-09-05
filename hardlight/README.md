@@ -47,3 +47,38 @@ if should_send_ack {
 }
 
 ```
+
+1500 byte MTU
+
+16 byte ZFP header
+encrypted envelope {
+    --- HL header
+    (byte 1)
+        ack or payload (bool)
+        if payload, also whether datagram or not (bool)
+        ..next 6 bits merged into 14bit payload length
+    (byte 2, 14-bit be) payload length
+    (varint) seq no
+    if payload && !datagram, (varint) stream ID
+    ---
+    (payload_len) payload
+    ---
+    padding 0xDE
+}
+16 byte AES tag
+
+```rs
+let payload = [0u8; 15_000];
+let mut bytes_sent = 0;
+while bytes_sent >= payload.len() {
+    bytes_sent += stream.send(bytes).await?;
+}
+
+
+conn.read_datagram();
+conn.send_datagram();
+
+SendStream
+RecvStream
+
+```

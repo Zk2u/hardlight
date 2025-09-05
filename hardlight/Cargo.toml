@@ -10,3 +10,5 @@ bitvec = "1.0"
 smallvec = "1.11"
 bbr = { version = "0.1.0", path = "../bbr" }
 zssp = { version = "0.4.0", path = "../zssp" }
+cynosure = "0.2.2"
+terrors = "0.3.3"
