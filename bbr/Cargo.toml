@@ -10,6 +10,6 @@ repository = "https://github.com/zk2u/hardlight"
 [dependencies]
 
 [dev-dependencies]
-rand = "0.9.1"
+rand = "0.9.3"
 kanal = "0.1"
 core_affinity = "0.8"
